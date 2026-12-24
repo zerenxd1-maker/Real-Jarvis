@@ -1,50 +1,290 @@
 workflows:
-  jarvis-android:
-    name: J.A.R.V.I.S. Native Android APK
-    max_build_duration: 120
+  arya-ai:
+    name: ARYA AI
+    max_build_duration: 45
     instance_type: mac_mini_m2
+
+    environment:
+      java: 17
+      vars:
+        APP_NAME: "ARYA AI"
+        GRADLE_VERSION: "8.7"
+        ASSETS_DIR: "app/src/main/assets"
+        VOSK_MODEL_URL: "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
+        VOSK_MODEL_NAME: "vosk-model-small-en-us-0.15"
 
     cache:
       cache_paths:
-        - $HOME/.gradle/caches
-        - $HOME/.gradle/wrapper
+        - ~/.gradle/caches
+        - ~/.gradle/wrapper
+        - app/src/main/assets/model-en-us
+
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: true
 
     scripts:
-      - name: Check native Android project files
+      - name: 1. Setup ARYA AI Project
         script: |
-          set -e
-          echo "Checking native Android Gradle project..."
-          if [ ! -f gradlew ]; then
-            echo "gradlew missing hai, Gradle 8.5 wrapper khud generate kar raha hoon..."
-            mkdir -p /tmp/wrapgen
-            (cd /tmp/wrapgen && gradle wrapper --gradle-version 8.5)
-            cp /tmp/wrapgen/gradlew ./gradlew
-            cp -R /tmp/wrapgen/gradle ./gradle
+          mkdir -p app/src/main/java/com/arya/ai
+          mkdir -p app/src/main/res/values
+          mkdir -p "$ASSETS_DIR"
+
+          if [ ! -f "settings.gradle.kts" ] && [ ! -f "settings.gradle" ]; then
+            cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "ARYA AI"
+          include(":app")
+          EOF
           fi
-          test -f settings.gradle -o -f settings.gradle.kts || {
-            echo "ERROR: settings.gradle or settings.gradle.kts is missing from the repository root."
-            exit 1
-          }
-          test -f app/build.gradle -o -f app/build.gradle.kts || {
-            echo "ERROR: app/build.gradle or app/build.gradle.kts is missing."
-            exit 1
-          }
 
-      - name: Configure Android SDK and Gradle wrapper
-        script: |
-          set -e
-          chmod +x ./gradlew
-          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/local.properties"
-          java -version
-          ./gradlew --version
+          if [ ! -f "build.gradle.kts" ] && [ ! -f "build.gradle" ]; then
+            cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+          fi
 
-      - name: Build debug APK
+          if [ ! -f "app/build.gradle.kts" ] && [ ! -f "app/build.gradle" ]; then
+            cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.arya.ai"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.arya.ai"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("com.google.android.material:material:1.12.0")
+          }
+          EOF
+          fi
+
+          if [ ! -f "app/src/main/res/values/strings.xml" ]; then
+            cat > app/src/main/res/values/strings.xml <<'EOF'
+          <resources>
+              <string name="app_name">ARYA AI</string>
+          </resources>
+          EOF
+          fi
+
+          if [ ! -f "app/src/main/AndroidManifest.xml" ]; then
+            cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.VIBRATE" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <application
+                  android:allowBackup="true"
+                  android:label="@string/app_name"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.AppCompat.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:showWhenLocked="true"
+                      android:turnScreenOn="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          fi
+
+          if [ ! -f "app/src/main/java/com/arya/ai/MainActivity.kt" ]; then
+            cat > app/src/main/java/com/arya/ai/MainActivity.kt <<'EOF'
+          package com.arya.ai
+
+          import android.Manifest
+          import android.annotation.SuppressLint
+          import android.content.pm.PackageManager
+          import android.os.Bundle
+          import android.webkit.PermissionRequest
+          import android.webkit.WebChromeClient
+          import android.webkit.WebSettings
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.app.ActivityCompat
+          import androidx.core.content.ContextCompat
+
+          class MainActivity : AppCompatActivity() {
+              @SuppressLint("SetJavaScriptEnabled")
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val perms = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                  val missing = perms.filter {
+                      ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+                  }
+                  if (missing.isNotEmpty()) {
+                      ActivityCompat.requestPermissions(this, missing.toTypedArray(), 101)
+                  }
+
+                  val webView = WebView(this)
+                  webView.settings.apply {
+                      javaScriptEnabled = true
+                      domStorageEnabled = true
+                      mediaPlaybackRequiresUserGesture = false
+                      cacheMode = WebSettings.LOAD_DEFAULT
+                  }
+                  webView.webViewClient = WebViewClient()
+                  webView.webChromeClient = object : WebChromeClient() {
+                      override fun onPermissionRequest(request: PermissionRequest?) {
+                          request?.grant(request.resources)
+                      }
+                  }
+                  setContentView(webView)
+                  webView.loadUrl("file:///android_asset/arya_hud.html")
+              }
+          }
+          EOF
+          fi
+
+          if [ ! -f "$ASSETS_DIR/arya_hud.html" ]; then
+            cat > "$ASSETS_DIR/arya_hud.html" <<'EOF'
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+          <meta charset="UTF-8"/>
+          <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+          <title>ARYA AI</title>
+          <style>
+            body{margin:0;background:#050911;color:#e2f1ff;font-family:system-ui,sans-serif;display:flex;flex-direction:column;height:100vh}
+            header{padding:14px 16px;border-bottom:1px solid #13233d;display:flex;justify-content:space-between;align-items:center}
+            .orb{width:120px;height:120px;margin:16px auto;border-radius:50%;border:3px solid #00e5ff;box-shadow:0 0 24px #00e5ff;display:grid;place-items:center;font-weight:700;color:#00e5ff}
+            #chat{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+            .m{padding:10px 12px;border-radius:12px;max-width:85%;font-size:14px}
+            .ai{background:#0e1d36;align-self:flex-start}
+            .u{background:#004c5c;align-self:flex-end}
+            .bar{display:flex;gap:8px;padding:10px;background:#0b1322;border-top:1px solid #13233d}
+            input{flex:1;padding:10px;border-radius:10px;border:1px solid #1c3257;background:#060c17;color:#fff}
+            button{padding:10px 14px;border-radius:10px;border:none;background:#00e5ff;color:#021018;font-weight:700}
+          </style>
+          </head>
+          <body>
+            <header><strong>ARYA AI</strong><span style="font-size:12px;color:#00e5ff">READY</span></header>
+            <div class="orb">ARYA AI</div>
+            <div id="chat"><div class="m ai">Good day, Sir. ARYA AI is online.</div></div>
+            <div class="bar"><input id="i" placeholder="Ask ARYA AI..."/><button onclick="go()">Send</button></div>
+          <script>
+            const c=document.getElementById('chat'),i=document.getElementById('i');
+            function add(t,w){const d=document.createElement('div');d.className='m '+w;d.textContent=t;c.appendChild(d);c.scrollTop=c.scrollHeight}
+            function go(){
+              const q=i.value.trim(); if(!q) return; add(q,'u'); i.value='';
+              const l=q.toLowerCase();
+              let r='ARYA AI local mode active, Sir.';
+              if(l.includes('time')||l.includes('date')) r='Current time: '+new Date().toLocaleString()+', Sir.';
+              else if(/^[0-9+\-*/().\s]+$/.test(l)){ try{ r='Result: '+Function('return ('+l+')')(); }catch(e){} }
+              add(r,'ai');
+            }
+            i.onkeydown=e=>{if(e.key==='Enter')go()};
+          </script>
+          </body>
+          </html>
+          EOF
+          fi
+
+      - name: 2. Validate XML & Config
         script: |
-          set -e
-          ./gradlew --no-daemon clean assembleDebug
+          python3 - <<'EOF'
+          import glob, xml.etree.ElementTree as ET
+          for path in ["app/src/main/AndroidManifest.xml"] + glob.glob("app/src/main/res/**/*.xml", recursive=True):
+              text = open(path, "rb").read().decode("utf-8-sig", errors="ignore")
+              for bad in ["\u200b", "\u200e", "\u200f", "\ufeff"]:
+                  text = text.replace(bad, "")
+              open(path, "w", encoding="utf-8", newline="\n").write(text)
+              ET.parse(path)
+          EOF
+
+          cat > "$ASSETS_DIR/arya_config.json" <<'EOF'
+          {
+            "assistant_name": "ARYA AI",
+            "user_title": "Sir",
+            "voice_id": "F1abxvIEijusskcPWE5x",
+            "wake_words": ["arya", "aarya", "aria", "hey arya", "ok arya", "airiya"],
+            "routing_mode": "local_first_zero_api"
+          }
+          EOF
+
+      - name: 3. Download Vosk Model
+        script: |
+          if [ ! -f "$ASSETS_DIR/model-en-us/am/final.mdl" ]; then
+            curl -fSL --retry 3 --retry-delay 5 "$VOSK_MODEL_URL" -o vosk.zip || echo "Vosk download skipped"
+            if [ -f "vosk.zip" ]; then
+              unzip -qo vosk.zip -d "$ASSETS_DIR/"
+              rm -rf "$ASSETS_DIR/model-en-us"
+              mv "$ASSETS_DIR/$VOSK_MODEL_NAME" "$ASSETS_DIR/model-en-us"
+              rm -f vosk.zip
+            fi
+          fi
+
+      - name: 4. Build ARYA AI APK
+        script: |
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.enableJetifier=false
+          EOF
+
+          if [ -n "${ANDROID_SDK_ROOT:-}" ]; then
+            echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          fi
+
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+          else
+            gradle wrapper --gradle-version "$GRADLE_VERSION"
+            chmod +x ./gradlew
+          fi
+
+          if ! ./gradlew assembleDebug --no-daemon --stacktrace; then
+            ./gradlew clean assembleDebug --refresh-dependencies --no-build-cache --no-daemon --stacktrace
+          fi
+          ls -lh app/build/outputs/apk/debug/*.apk
 
     artifacts:
       - app/build/outputs/apk/debug/*.apk
-      - app/build/outputs/apk/**/*.apk
-      - "**/build/outputs/**/*.apk"
-      - "**/build/reports/**"
+      - app/src/main/assets/arya_config.json
