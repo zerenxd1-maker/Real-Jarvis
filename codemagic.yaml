@@ -10,14 +10,11 @@ workflows:
         APP_NAME: "ARYA AI"
         GRADLE_VERSION: "8.7"
         ASSETS_DIR: "app/src/main/assets"
-        VOSK_MODEL_URL: "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
-        VOSK_MODEL_NAME: "vosk-model-small-en-us-0.15"
 
     cache:
       cache_paths:
         - ~/.gradle/caches
         - ~/.gradle/wrapper
-        - app/src/main/assets/model-en-us
 
     triggering:
       events:
@@ -28,14 +25,13 @@ workflows:
           source: true
 
     scripts:
-      - name: 1. Setup ARYA AI Project
+      - name: 1. Setup ARYA AI v4.0 (Live Chat + AR Holo + Phone Control)
         script: |
           mkdir -p app/src/main/java/com/arya/ai
           mkdir -p app/src/main/res/values
           mkdir -p "$ASSETS_DIR"
 
-          if [ ! -f "settings.gradle.kts" ] && [ ! -f "settings.gradle" ]; then
-            cat > settings.gradle.kts <<'EOF'
+          cat > settings.gradle.kts <<'EOF'
           pluginManagement {
               repositories {
                   google()
@@ -53,19 +49,15 @@ workflows:
           rootProject.name = "ARYA AI"
           include(":app")
           EOF
-          fi
 
-          if [ ! -f "build.gradle.kts" ] && [ ! -f "build.gradle" ]; then
-            cat > build.gradle.kts <<'EOF'
+          cat > build.gradle.kts <<'EOF'
           plugins {
               id("com.android.application") version "8.5.2" apply false
               id("org.jetbrains.kotlin.android") version "1.9.24" apply false
           }
           EOF
-          fi
 
-          if [ ! -f "app/build.gradle.kts" ] && [ ! -f "app/build.gradle" ]; then
-            cat > app/build.gradle.kts <<'EOF'
+          cat > app/build.gradle.kts <<'EOF'
           plugins {
               id("com.android.application")
               id("org.jetbrains.kotlin.android")
@@ -77,8 +69,8 @@ workflows:
                   applicationId = "com.arya.ai"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 1
-                  versionName = "1.0.0"
+                  versionCode = 4
+                  versionName = "4.0.0"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -92,37 +84,41 @@ workflows:
               implementation("com.google.android.material:material:1.12.0")
           }
           EOF
-          fi
 
-          if [ ! -f "app/src/main/res/values/strings.xml" ]; then
-            cat > app/src/main/res/values/strings.xml <<'EOF'
+          cat > app/src/main/res/values/strings.xml <<'EOF'
           <resources>
               <string name="app_name">ARYA AI</string>
           </resources>
           EOF
-          fi
 
-          if [ ! -f "app/src/main/AndroidManifest.xml" ]; then
-            cat > app/src/main/AndroidManifest.xml <<'EOF'
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
               <uses-permission android:name="android.permission.CAMERA" />
               <uses-permission android:name="android.permission.VIBRATE" />
-              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+              </queries>
+
               <application
                   android:allowBackup="true"
                   android:label="@string/app_name"
                   android:supportsRtl="true"
+                  android:usesCleartextTraffic="true"
                   android:theme="@style/Theme.AppCompat.NoActionBar">
                   <activity
                       android:name=".MainActivity"
                       android:exported="true"
                       android:showWhenLocked="true"
-                      android:turnScreenOn="true">
+                      android:turnScreenOn="true"
+                      android:windowSoftInputMode="adjustResize">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -131,26 +127,46 @@ workflows:
               </application>
           </manifest>
           EOF
-          fi
 
-          if [ ! -f "app/src/main/java/com/arya/ai/MainActivity.kt" ]; then
-            cat > app/src/main/java/com/arya/ai/MainActivity.kt <<'EOF'
+          cat > app/src/main/java/com/arya/ai/MainActivity.kt <<'EOF'
           package com.arya.ai
 
           import android.Manifest
           import android.annotation.SuppressLint
+          import android.app.Activity
+          import android.content.Context
+          import android.content.Intent
+          import android.content.IntentFilter
           import android.content.pm.PackageManager
+          import android.hardware.camera2.CameraManager
+          import android.media.AudioManager
+          import android.net.Uri
+          import android.os.BatteryManager
+          import android.os.Build
           import android.os.Bundle
-          import android.webkit.PermissionRequest
-          import android.webkit.WebChromeClient
-          import android.webkit.WebSettings
-          import android.webkit.WebView
-          import android.webkit.WebViewClient
+          import android.os.VibrationEffect
+          import android.os.Vibrator
+          import android.provider.Settings
+          import android.webkit.*
+          import androidx.activity.result.contract.ActivityResultContracts
           import androidx.appcompat.app.AppCompatActivity
           import androidx.core.app.ActivityCompat
           import androidx.core.content.ContextCompat
 
           class MainActivity : AppCompatActivity() {
+
+              private var filePathCallback: ValueCallback<Array<Uri>>? = null
+
+              private val fileChooserLauncher = registerForActivityResult(
+                  ActivityResultContracts.StartActivityForResult()
+              ) { result ->
+                  val uris = if (result.resultCode == Activity.RESULT_OK) {
+                      WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+                  } else null
+                  filePathCallback?.onReceiveValue(uris)
+                  filePathCallback = null
+              }
+
               @SuppressLint("SetJavaScriptEnabled")
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
@@ -167,124 +183,200 @@ workflows:
                   webView.settings.apply {
                       javaScriptEnabled = true
                       domStorageEnabled = true
+                      allowFileAccess = true
+                      allowContentAccess = true
                       mediaPlaybackRequiresUserGesture = false
                       cacheMode = WebSettings.LOAD_DEFAULT
                   }
+                  webView.addJavascriptInterface(PhoneBridge(this), "AndroidControl")
                   webView.webViewClient = WebViewClient()
                   webView.webChromeClient = object : WebChromeClient() {
                       override fun onPermissionRequest(request: PermissionRequest?) {
                           request?.grant(request.resources)
                       }
+
+                      override fun onShowFileChooser(
+                          webView: WebView?,
+                          callback: ValueCallback<Array<Uri>>?,
+                          params: FileChooserParams?
+                      ): Boolean {
+                          filePathCallback?.onReceiveValue(null)
+                          filePathCallback = callback
+                          val intent = params?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                              addCategory(Intent.CATEGORY_OPENABLE)
+                              type = "*/*"
+                          }
+                          return try {
+                              fileChooserLauncher.launch(intent)
+                              true
+                          } catch (e: Exception) {
+                              filePathCallback = null
+                              false
+                          }
+                      }
                   }
                   setContentView(webView)
                   webView.loadUrl("file:///android_asset/arya_hud.html")
               }
+
+              inner class PhoneBridge(private val ctx: Context) {
+
+                  @JavascriptInterface
+                  fun setTorch(on: Boolean): String {
+                      return try {
+                          val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                          val camId = cm.cameraIdList.firstOrNull() ?: return "Flashlight not found, Sir."
+                          cm.setTorchMode(camId, on)
+                          if (on) "Flashlight ON kar di hai, Sir." else "Flashlight OFF kar di hai, Sir."
+                      } catch (e: Exception) {
+                          "Flashlight access nahi ho paya, Sir."
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun getBattery(): String {
+                      val intent = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                      val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                      val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+                      val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+                      val pct = if (level >= 0 && scale > 0) (level * 100 / scale) else -1
+                      val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+                      return "Sir, battery abhi $pct% hai (${if (charging) "Charging" else "Not charging"})."
+                  }
+
+                  @JavascriptInterface
+                  fun volume(action: String): String {
+                      val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                      return when (action) {
+                          "up" -> {
+                              am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                              "Volume badha diya hai, Sir."
+                          }
+                          "down" -> {
+                              am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                              "Volume kam kar diya hai, Sir."
+                          }
+                          "mute" -> {
+                              am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
+                              "Media volume mute kar diya hai, Sir."
+                          }
+                          "max" -> {
+                              val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                              am.setStreamVolume(AudioManager.STREAM_MUSIC, max, AudioManager.FLAG_SHOW_UI)
+                              "Volume full kar diya hai, Sir."
+                          }
+                          else -> "Volume control ready."
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun openApp(query: String): String {
+                      val pm = ctx.packageManager
+                      val mainIntent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
+                      val apps = pm.queryIntentActivities(mainIntent, 0)
+                      val match = apps.firstOrNull {
+                          it.loadLabel(pm).toString().contains(query, ignoreCase = true) ||
+                          it.activityInfo.packageName.contains(query, ignoreCase = true)
+                      } ?: return "Sir, '$query' naam ka koi app installed nahi mila."
+
+                      val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
+                          ?: return "App launch nahi ho paya, Sir."
+                      launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      ctx.startActivity(launch)
+                      return "Opening ${match.loadLabel(pm)}, Sir."
+                  }
+
+                  @JavascriptInterface
+                  fun openSettings(type: String): String {
+                      val action = when (type) {
+                          "wifi" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS
+                          "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+                          else -> Settings.ACTION_SETTINGS
+                      }
+                      return try {
+                          ctx.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                          "Opening $type settings, Sir."
+                      } catch (e: Exception) {
+                          ctx.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                          "Opening device settings, Sir."
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun dial(number: String): String {
+                      val clean = number.replace(Regex("[^0-9+*#]"), "")
+                      ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                      return "Dialer open kar diya hai: $clean, Sir."
+                  }
+
+                  @JavascriptInterface
+                  fun navigate(place: String): String {
+                      val uri = Uri.parse("google.navigation:q=${Uri.encode(place)}")
+                      return try {
+                          ctx.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                          "Navigation start kar raha hoon: $place, Sir."
+                      } catch (e: Exception) {
+                          "Maps app nahi mila, Sir."
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun vibrate(): String {
+                      @Suppress("DEPRECATION")
+                      val v = ctx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                          v.vibrate(VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE))
+                      } else {
+                          @Suppress("DEPRECATION")
+                          v.vibrate(200)
+                      }
+                      return "Phone vibrated, Sir."
+                  }
+              }
           }
           EOF
-          fi
 
-          if [ ! -f "$ASSETS_DIR/arya_hud.html" ]; then
-            cat > "$ASSETS_DIR/arya_hud.html" <<'EOF'
+          cat > "$ASSETS_DIR/arya_hud.html" <<'EOF'
           <!DOCTYPE html>
           <html lang="en">
           <head>
           <meta charset="UTF-8"/>
-          <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+          <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
           <title>ARYA AI</title>
           <style>
-            body{margin:0;background:#050911;color:#e2f1ff;font-family:system-ui,sans-serif;display:flex;flex-direction:column;height:100vh}
-            header{padding:14px 16px;border-bottom:1px solid #13233d;display:flex;justify-content:space-between;align-items:center}
-            .orb{width:120px;height:120px;margin:16px auto;border-radius:50%;border:3px solid #00e5ff;box-shadow:0 0 24px #00e5ff;display:grid;place-items:center;font-weight:700;color:#00e5ff}
-            #chat{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
-            .m{padding:10px 12px;border-radius:12px;max-width:85%;font-size:14px}
-            .ai{background:#0e1d36;align-self:flex-start}
-            .u{background:#004c5c;align-self:flex-end}
-            .bar{display:flex;gap:8px;padding:10px;background:#0b1322;border-top:1px solid #13233d}
-            input{flex:1;padding:10px;border-radius:10px;border:1px solid #1c3257;background:#060c17;color:#fff}
-            button{padding:10px 14px;border-radius:10px;border:none;background:#00e5ff;color:#021018;font-weight:700}
-          </style>
-          </head>
-          <body>
-            <header><strong>ARYA AI</strong><span style="font-size:12px;color:#00e5ff">READY</span></header>
-            <div class="orb">ARYA AI</div>
-            <div id="chat"><div class="m ai">Good day, Sir. ARYA AI is online.</div></div>
-            <div class="bar"><input id="i" placeholder="Ask ARYA AI..."/><button onclick="go()">Send</button></div>
-          <script>
-            const c=document.getElementById('chat'),i=document.getElementById('i');
-            function add(t,w){const d=document.createElement('div');d.className='m '+w;d.textContent=t;c.appendChild(d);c.scrollTop=c.scrollHeight}
-            function go(){
-              const q=i.value.trim(); if(!q) return; add(q,'u'); i.value='';
-              const l=q.toLowerCase();
-              let r='ARYA AI local mode active, Sir.';
-              if(l.includes('time')||l.includes('date')) r='Current time: '+new Date().toLocaleString()+', Sir.';
-              else if(/^[0-9+\-*/().\s]+$/.test(l)){ try{ r='Result: '+Function('return ('+l+')')(); }catch(e){} }
-              add(r,'ai');
-            }
-            i.onkeydown=e=>{if(e.key==='Enter')go()};
-          </script>
-          </body>
-          </html>
-          EOF
-          fi
-
-      - name: 2. Validate XML & Config
-        script: |
-          python3 - <<'EOF'
-          import glob, xml.etree.ElementTree as ET
-          for path in ["app/src/main/AndroidManifest.xml"] + glob.glob("app/src/main/res/**/*.xml", recursive=True):
-              text = open(path, "rb").read().decode("utf-8-sig", errors="ignore")
-              for bad in ["\u200b", "\u200e", "\u200f", "\ufeff"]:
-                  text = text.replace(bad, "")
-              open(path, "w", encoding="utf-8", newline="\n").write(text)
-              ET.parse(path)
-          EOF
-
-          cat > "$ASSETS_DIR/arya_config.json" <<'EOF'
-          {
-            "assistant_name": "ARYA AI",
-            "user_title": "Sir",
-            "voice_id": "F1abxvIEijusskcPWE5x",
-            "wake_words": ["arya", "aarya", "aria", "hey arya", "ok arya", "airiya"],
-            "routing_mode": "local_first_zero_api"
-          }
-          EOF
-
-      - name: 3. Download Vosk Model
-        script: |
-          if [ ! -f "$ASSETS_DIR/model-en-us/am/final.mdl" ]; then
-            curl -fSL --retry 3 --retry-delay 5 "$VOSK_MODEL_URL" -o vosk.zip || echo "Vosk download skipped"
-            if [ -f "vosk.zip" ]; then
-              unzip -qo vosk.zip -d "$ASSETS_DIR/"
-              rm -rf "$ASSETS_DIR/model-en-us"
-              mv "$ASSETS_DIR/$VOSK_MODEL_NAME" "$ASSETS_DIR/model-en-us"
-              rm -f vosk.zip
-            fi
-          fi
-
-      - name: 4. Build ARYA AI APK
-        script: |
-          cat > gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
-          android.useAndroidX=true
-          android.enableJetifier=false
-          EOF
-
-          if [ -n "${ANDROID_SDK_ROOT:-}" ]; then
-            echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
-          fi
-
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-          else
-            gradle wrapper --gradle-version "$GRADLE_VERSION"
-            chmod +x ./gradlew
-          fi
-
-          if ! ./gradlew assembleDebug --no-daemon --stacktrace; then
-            ./gradlew clean assembleDebug --refresh-dependencies --no-build-cache --no-daemon --stacktrace
-          fi
-          ls -lh app/build/outputs/apk/debug/*.apk
-
-    artifacts:
-      - app/build/outputs/apk/debug/*.apk
-      - app/src/main/assets/arya_config.json
+            :root{--bg:#050911;--panel:#0b1322;--accent:#00e5ff;--text:#e2f1ff;--card:#0e1d36;--border:#173054}
+            [data-theme="amber"]{--accent:#ffb300;--card:#1f1608;--border:#4a330c}
+            [data-theme="red"]{--accent:#ff3b5c;--card:#210b12;--border:#4f1625}
+            *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,sans-serif}
+            body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direction:column;overflow:hidden}
+            header{padding:9px 10px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;background:var(--panel);gap:6px}
+            .brand{font-weight:800;letter-spacing:1px;color:var(--accent);font-size:15px}
+            .hbtns{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+            .pill{font-size:11px;padding:5px 8px;border-radius:99px;border:1px solid var(--border);background:#081120;color:var(--text);cursor:pointer}
+            .pill.on{border-color:#00ff9d;color:#00ff9d;box-shadow:0 0 10px rgba(0,255,157,.3)}
+            .pill.live{border-color:#ff3b5c;color:#ff3b5c;box-shadow:0 0 12px rgba(255,59,92,.4)}
+            .hud-wrap{display:flex;flex-direction:column;align-items:center;padding:8px 0 4px}
+            .hud{width:116px;height:116px;position:relative;display:grid;place-items:center}
+            .ring{position:absolute;border-radius:50%;border:3px solid transparent}
+            .r1{width:110px;height:110px;border-top-color:var(--accent);border-bottom-color:var(--accent);animation:spin 6s linear infinite}
+            .r2{width:80px;height:80px;border-left-color:var(--accent);border-right-color:var(--accent);opacity:.7;animation:spinR 3.2s linear infinite}
+            .core{width:40px;height:40px;border-radius:50%;background:radial-gradient(circle,#fff 0%,var(--accent) 55%,transparent 78%);box-shadow:0 0 20px var(--accent);animation:pulse 2s ease-in-out infinite}
+            .status{font-size:11px;letter-spacing:1.8px;color:var(--accent);margin-top:4px}
+            .quick{display:flex;gap:6px;overflow-x:auto;padding:6px 10px;border-bottom:1px solid var(--border);background:#070e1c}
+            .quick button{white-space:nowrap;font-size:11px;padding:5px 9px;border-radius:99px;border:1px solid var(--border);background:var(--card);color:var(--accent);cursor:pointer}
+            #chat{flex:1;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px}
+            .msg{max-width:86%;padding:10px 12px;border-radius:14px;font-size:14px;line-height:1.45;word-wrap:break-word;white-space:pre-wrap}
+            .ai{align-self:flex-start;background:var(--card);border:1px solid var(--border)}
+            .user{align-self:flex-end;background:#0a3b47;border:1px solid var(--accent)}
+            .meta{display:flex;gap:8px;align-items:center;margin-top:6px;font-size:11px;opacity:.85}
+            .meta button{background:#081426;color:var(--accent);border:1px solid var(--border);border-radius:8px;padding:3px 8px;font-size:11px;cursor:pointer}
+            .attach-bar{display:none;padding:6px 12px;background:#091426;border-top:1px solid var(--border);font-size:12px;color:var(--accent);justify-content:space-between;align-items:center}
+            .bar{display:flex;gap:6px;padding:8px 10px 12px;background:var(--panel);border-top:1px solid var(--border);align-items:center;position:relative}
+            .icon-btn{width:40px;height:40px;border-radius:10px;border:1px solid var(--border);background:#081222;color:var(--accent);font-size:17px;display:grid;place-items:center;cursor:pointer;flex-shrink:0}
+            .icon-btn.active{background:#00ff9d;color:#021018;border-color:#00ff9d}
+            input#inp{flex:1;background:#060c17;border:1px solid var(--border);color:#fff;padding:10px 12px;border-radius:10px;outline:none;font-size:14px}
+            button#sendBtn{background:var(--accent);color:#021018;border:none;border-radius:10px;padding:0 14px;height:40px;font-weight:700;cursor:pointer}
+            .plus-menu{display:none;position:absolute;bottom:60px;left:10px;background:var(--panel);border:1px solid var(--accent);border-radius:12px;padding:8px;flex-direction:column;gap:6px;z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.6)}
+            .plus-menu button{background:var(--card);color:var(--text);border:1px solid var(--border);padding:8px 12px;border-radius:8px;text-align:left;font-size:13px;cursor:pointer}
+            .modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:50;align-items:center;justify-content:center;padding:14px}
+            .mo
