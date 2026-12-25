@@ -7,7 +7,6 @@ workflows:
     environment:
       java: 17
       vars:
-        APP_NAME: "ARYA AI"
         GRADLE_VERSION: "8.7"
         ASSETS_DIR: "app/src/main/assets"
 
@@ -25,26 +24,17 @@ workflows:
           source: true
 
     scripts:
-      - name: 1. Setup ARYA AI v4.0
+      - name: 1. Setup ARYA AI v5.0
         script: |
           mkdir -p app/src/main/java/com/arya/ai
           mkdir -p app/src/main/res/values
           mkdir -p "$ASSETS_DIR"
 
           cat > settings.gradle.kts <<'EOF'
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement {
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
+              repositories { google(); mavenCentral() }
           }
           rootProject.name = "ARYA AI"
           include(":app")
@@ -69,8 +59,8 @@ workflows:
                   applicationId = "com.arya.ai"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 4
-                  versionName = "4.0.0"
+                  versionCode = 5
+                  versionName = "5.0.0"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -86,9 +76,7 @@ workflows:
           EOF
 
           cat > app/src/main/res/values/strings.xml <<'EOF'
-          <resources>
-              <string name="app_name">ARYA AI</string>
-          </resources>
+          <resources><string name="app_name">ARYA AI</string></resources>
           EOF
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -98,31 +86,13 @@ workflows:
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
               <uses-permission android:name="android.permission.CAMERA" />
               <uses-permission android:name="android.permission.VIBRATE" />
-              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
               <queries>
-                  <intent>
-                      <action android:name="android.intent.action.MAIN" />
-                      <category android:name="android.intent.category.LAUNCHER" />
-                  </intent>
+                  <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
+                  <intent><action android:name="android.speech.RecognitionService" /></intent>
               </queries>
-
-              <application
-                  android:allowBackup="true"
-                  android:label="@string/app_name"
-                  android:supportsRtl="true"
-                  android:usesCleartextTraffic="true"
-                  android:theme="@style/Theme.AppCompat.NoActionBar">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:showWhenLocked="true"
-                      android:turnScreenOn="true"
-                      android:windowSoftInputMode="adjustResize">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
+              <application android:allowBackup="true" android:label="@string/app_name" android:usesCleartextTraffic="true" android:theme="@style/Theme.AppCompat.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true" android:showWhenLocked="true" android:turnScreenOn="true" android:windowSoftInputMode="adjustResize">
+                      <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
                   </activity>
               </application>
           </manifest>
@@ -133,384 +103,285 @@ workflows:
 
           import android.Manifest
           import android.annotation.SuppressLint
-          import android.app.Activity
-          import android.content.Context
-          import android.content.Intent
-          import android.content.IntentFilter
+          import android.content.*
           import android.content.pm.PackageManager
           import android.hardware.camera2.CameraManager
           import android.media.AudioManager
           import android.net.Uri
-          import android.os.BatteryManager
-          import android.os.Build
-          import android.os.Bundle
-          import android.os.VibrationEffect
-          import android.os.Vibrator
+          import android.os.*
           import android.provider.Settings
+          import android.speech.*
+          import android.speech.tts.TextToSpeech
           import android.webkit.*
-          import androidx.activity.result.contract.ActivityResultContracts
           import androidx.appcompat.app.AppCompatActivity
           import androidx.core.app.ActivityCompat
           import androidx.core.content.ContextCompat
+          import org.json.*
+          import java.net.*
+          import java.util.*
 
           class MainActivity : AppCompatActivity() {
-
-              private var filePathCallback: ValueCallback<Array<Uri>>? = null
-
-              private val fileChooserLauncher = registerForActivityResult(
-                  ActivityResultContracts.StartActivityForResult()
-              ) { result ->
-                  val uris = if (result.resultCode == Activity.RESULT_OK) {
-                      WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
-                  } else null
-                  filePathCallback?.onReceiveValue(uris)
-                  filePathCallback = null
-              }
+              private lateinit var webView: WebView
+              private var tts: TextToSpeech? = null
+              private var sr: SpeechRecognizer? = null
 
               @SuppressLint("SetJavaScriptEnabled")
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-
                   val perms = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
-                  val missing = perms.filter {
-                      ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-                  }
-                  if (missing.isNotEmpty()) {
-                      ActivityCompat.requestPermissions(this, missing.toTypedArray(), 101)
-                  }
+                  val missing = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+                  if (missing.isNotEmpty()) ActivityCompat.requestPermissions(this, missing.toTypedArray(), 101)
 
-                  val webView = WebView(this)
+                  tts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) tts?.language = Locale("en", "IN") }
+
+                  webView = WebView(this)
                   webView.settings.apply {
                       javaScriptEnabled = true
                       domStorageEnabled = true
-                      allowFileAccess = true
-                      allowContentAccess = true
                       mediaPlaybackRequiresUserGesture = false
-                      cacheMode = WebSettings.LOAD_DEFAULT
                   }
-                  webView.addJavascriptInterface(PhoneBridge(this), "AndroidControl")
+                  webView.addJavascriptInterface(AryaBridge(this), "AndroidControl")
                   webView.webViewClient = WebViewClient()
                   webView.webChromeClient = object : WebChromeClient() {
                       override fun onPermissionRequest(request: PermissionRequest?) {
-                          request?.grant(request.resources)
-                      }
-
-                      override fun onShowFileChooser(
-                          webView: WebView?,
-                          callback: ValueCallback<Array<Uri>>?,
-                          params: FileChooserParams?
-                      ): Boolean {
-                          filePathCallback?.onReceiveValue(null)
-                          filePathCallback = callback
-                          val intent = params?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                              addCategory(Intent.CATEGORY_OPENABLE)
-                              type = "*/*"
-                          }
-                          return try {
-                              fileChooserLauncher.launch(intent)
-                              true
-                          } catch (e: Exception) {
-                              filePathCallback = null
-                              false
-                          }
+                          runOnUiThread { request?.grant(request.resources) }
                       }
                   }
                   setContentView(webView)
-                  webView.loadUrl("file:///android_asset/arya_hud.html")
+                  val html = assets.open("arya_hud.html").bufferedReader().use { it.readText() }
+                  webView.loadDataWithBaseURL("https://arya.local/", html, "text/html", "UTF-8", null)
               }
 
-              inner class PhoneBridge(private val ctx: Context) {
-
+              inner class AryaBridge(private val ctx: Context) {
                   @JavascriptInterface
-                  fun setTorch(on: Boolean): String {
-                      return try {
-                          val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-                          val camId = cm.cameraIdList.firstOrNull() ?: return "Flashlight not found, Sir."
-                          cm.setTorchMode(camId, on)
-                          if (on) "Flashlight ON kar di hai, Sir." else "Flashlight OFF kar di hai, Sir."
-                      } catch (e: Exception) {
-                          "Flashlight access nahi ho paya, Sir."
+                  fun startVoice() {
+                      runOnUiThread {
+                          try {
+                              sr?.destroy()
+                              sr = SpeechRecognizer.createSpeechRecognizer(ctx)
+                              sr?.setRecognitionListener(object : RecognitionListener {
+                                  override fun onResults(b: Bundle?) {
+                                      val txt = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
+                                      val safe = JSONObject.quote(txt)
+                                      webView.evaluateJavascript("window.onNativeVoice($safe);", null)
+                                  }
+                                  override fun onError(e: Int) { webView.evaluateJavascript("window.onNativeVoice('');", null) }
+                                  override fun onReadyForSpeech(p: Bundle?) {}
+                                  override fun onBeginningOfSpeech() {}
+                                  override fun onRmsChanged(r: Float) {}
+                                  override fun onBufferReceived(b: ByteArray?) {}
+                                  override fun onEndOfSpeech() {}
+                                  override fun onPartialResults(p: Bundle?) {}
+                                  override fun onEvent(t: Int, p: Bundle?) {}
+                              })
+                              val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                  putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                  putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                              }
+                              sr?.startListening(i)
+                          } catch (e: Exception) {
+                              webView.evaluateJavascript("window.onNativeVoice('');", null)
+                          }
                       }
                   }
+
+                  @JavascriptInterface
+                  fun speakNative(text: String) {
+                      tts?.speak(text.take(400), TextToSpeech.QUEUE_FLUSH, null, "arya")
+                  }
+
+                  @JavascriptInterface
+                  fun stopNativeTts() { tts?.stop() }
+
+                  @JavascriptInterface
+                  fun exaSearch(query: String, apiKey: String): String {
+                      if (apiKey.isBlank()) return "NO_KEY"
+                      return try {
+                          val conn = (URL("https://api.exa.ai/search").openConnection() as HttpURLConnection).apply {
+                              requestMethod = "POST"
+                              setRequestProperty("x-api-key", apiKey)
+                              setRequestProperty("Content-Type", "application/json")
+                              connectTimeout = 10000
+                              readTimeout = 15000
+                              doOutput = true
+                          }
+                          val body = JSONObject().put("query", query).put("numResults", 3).put("contents", JSONObject().put("text", true))
+                          conn.outputStream.use { it.write(body.toString().toByteArray()) }
+                          val resp = conn.inputStream.bufferedReader().use { it.readText() }
+                          val arr = JSONObject(resp).optJSONArray("results") ?: return "No results found."
+                          val sb = StringBuilder()
+                          for (i in 0 until arr.length()) {
+                              val o = arr.getJSONObject(i)
+                              sb.append("• ").append(o.optString("title")).append("\n")
+                              sb.append(o.optString("text").take(220)).append("\n\n")
+                          }
+                          sb.toString().trim()
+                      } catch (e: Exception) { "Exa Error: ${e.message}" }
+                  }
+
+                  @JavascriptInterface
+                  fun setTorch(on: Boolean): String = try {
+                      val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                      cm.setTorchMode(cm.cameraIdList.first(), on)
+                      if (on) "Flashlight ON, Sir." else "Flashlight OFF, Sir."
+                  } catch (e: Exception) { "Flashlight error." }
 
                   @JavascriptInterface
                   fun getBattery(): String {
-                      val intent = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                      val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-                      val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
-                      val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-                      val pct = if (level >= 0 && scale > 0) (level * 100 / scale) else -1
-                      val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
-                      return "Sir, battery abhi $pct% hai (${if (charging) "Charging" else "Not charging"})."
+                      val i = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                      val pct = (i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: 0) * 100 / (i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100)
+                      return "Battery: $pct%, Sir."
                   }
 
                   @JavascriptInterface
-                  fun volume(action: String): String {
+                  fun volume(a: String): String {
                       val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                      return when (action) {
-                          "up" -> {
-                              am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
-                              "Volume badha diya hai, Sir."
-                          }
-                          "down" -> {
-                              am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
-                              "Volume kam kar diya hai, Sir."
-                          }
-                          "mute" -> {
-                              am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
-                              "Media volume mute kar diya hai, Sir."
-                          }
-                          "max" -> {
-                              val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                              am.setStreamVolume(AudioManager.STREAM_MUSIC, max, AudioManager.FLAG_SHOW_UI)
-                              "Volume full kar diya hai, Sir."
-                          }
-                          else -> "Volume control ready."
+                      when (a) {
+                          "up" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                          "down" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
                       }
+                      return "Volume $a, Sir."
                   }
 
                   @JavascriptInterface
-                  fun openApp(query: String): String {
+                  fun openApp(q: String): String {
                       val pm = ctx.packageManager
-                      val mainIntent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
-                      val apps = pm.queryIntentActivities(mainIntent, 0)
-                      val match = apps.firstOrNull {
-                          it.loadLabel(pm).toString().contains(query, ignoreCase = true) ||
-                          it.activityInfo.packageName.contains(query, ignoreCase = true)
-                      } ?: return "Sir, '$query' naam ka koi app installed nahi mila."
-
-                      val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
-                          ?: return "App launch nahi ho paya, Sir."
-                      launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                      ctx.startActivity(launch)
-                      return "Opening ${match.loadLabel(pm)}, Sir."
-                  }
-
-                  @JavascriptInterface
-                  fun openSettings(type: String): String {
-                      val action = when (type) {
-                          "wifi" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS
-                          "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
-                          else -> Settings.ACTION_SETTINGS
+                      val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                      val m = apps.firstOrNull { it.loadLabel(pm).toString().contains(q, true) } ?: return "App '$q' nahi mila, Sir."
+                      pm.getLaunchIntentForPackage(m.activityInfo.packageName)?.let {
+                          it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); ctx.startActivity(it)
+                          return "Opening ${m.loadLabel(pm)}, Sir."
                       }
-                      return try {
-                          ctx.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                          "Opening $type settings, Sir."
-                      } catch (e: Exception) {
-                          ctx.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                          "Opening device settings, Sir."
-                      }
-                  }
-
-                  @JavascriptInterface
-                  fun dial(number: String): String {
-                      val clean = number.replace(Regex("[^0-9+*#]"), "")
-                      ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                      return "Dialer open kar diya hai: $clean, Sir."
-                  }
-
-                  @JavascriptInterface
-                  fun navigate(place: String): String {
-                      val uri = Uri.parse("google.navigation:q=${Uri.encode(place)}")
-                      return try {
-                          ctx.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                          "Navigation start kar raha hoon: $place, Sir."
-                      } catch (e: Exception) {
-                          "Maps app nahi mila, Sir."
-                      }
-                  }
-
-                  @JavascriptInterface
-                  fun vibrate(): String {
-                      @Suppress("DEPRECATION")
-                      val v = ctx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                          v.vibrate(VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE))
-                      } else {
-                          @Suppress("DEPRECATION")
-                          v.vibrate(200)
-                      }
-                      return "Phone vibrated, Sir."
+                      return "Launch failed."
                   }
               }
+
+              override fun onDestroy() { sr?.destroy(); tts?.shutdown(); super.onDestroy() }
           }
           EOF
 
           cat > "$ASSETS_DIR/arya_hud.html" <<'EOF'
           <!DOCTYPE html>
-          <html lang="en">
-          <head>
-          <meta charset="UTF-8"/>
-          <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
+          <html><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
           <title>ARYA AI</title>
           <style>
-            :root{--bg:#050911;--panel:#0b1322;--accent:#00e5ff;--text:#e2f1ff;--card:#0e1d36;--border:#173054}
-            [data-theme="amber"]{--accent:#ffb300;--card:#1f1608;--border:#4a330c}
-            [data-theme="red"]{--accent:#ff3b5c;--card:#210b12;--border:#4f1625}
-            *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,sans-serif}
-            body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direction:column;overflow:hidden}
-            header{padding:9px 10px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;background:var(--panel);gap:6px}
-            .brand{font-weight:800;letter-spacing:1px;color:var(--accent);font-size:15px}
-            .hbtns{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
-            .pill{font-size:11px;padding:5px 8px;border-radius:99px;border:1px solid var(--border);background:#081120;color:var(--text);cursor:pointer}
-            .pill.on{border-color:#00ff9d;color:#00ff9d;box-shadow:0 0 10px rgba(0,255,157,.3)}
-            .pill.live{border-color:#ff3b5c;color:#ff3b5c;box-shadow:0 0 12px rgba(255,59,92,.4)}
-            .hud-wrap{display:flex;flex-direction:column;align-items:center;padding:8px 0 4px}
-            .hud{width:116px;height:116px;position:relative;display:grid;place-items:center}
-            .ring{position:absolute;border-radius:50%;border:3px solid transparent}
-            .r1{width:110px;height:110px;border-top-color:var(--accent);border-bottom-color:var(--accent);animation:spin 6s linear infinite}
-            .r2{width:80px;height:80px;border-left-color:var(--accent);border-right-color:var(--accent);opacity:.7;animation:spinR 3.2s linear infinite}
-            .core{width:40px;height:40px;border-radius:50%;background:radial-gradient(circle,#fff 0%,var(--accent) 55%,transparent 78%);box-shadow:0 0 20px var(--accent);animation:pulse 2s ease-in-out infinite}
-            .status{font-size:11px;letter-spacing:1.8px;color:var(--accent);margin-top:4px}
-            .quick{display:flex;gap:6px;overflow-x:auto;padding:6px 10px;border-bottom:1px solid var(--border);background:#070e1c}
-            .quick button{white-space:nowrap;font-size:11px;padding:5px 9px;border-radius:99px;border:1px solid var(--border);background:var(--card);color:var(--accent);cursor:pointer}
-            #chat{flex:1;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px}
-            .msg{max-width:86%;padding:10px 12px;border-radius:14px;font-size:14px;line-height:1.45;word-wrap:break-word;white-space:pre-wrap}
-            .ai{align-self:flex-start;background:var(--card);border:1px solid var(--border)}
-            .user{align-self:flex-end;background:#0a3b47;border:1px solid var(--accent)}
-            .meta{display:flex;gap:8px;align-items:center;margin-top:6px;font-size:11px;opacity:.85}
-            .meta button{background:#081426;color:var(--accent);border:1px solid var(--border);border-radius:8px;padding:3px 8px;font-size:11px;cursor:pointer}
-            .attach-bar{display:none;padding:6px 12px;background:#091426;border-top:1px solid var(--border);font-size:12px;color:var(--accent);justify-content:space-between;align-items:center}
-            .bar{display:flex;gap:6px;padding:8px 10px 12px;background:var(--panel);border-top:1px solid var(--border);align-items:center;position:relative}
-            .icon-btn{width:40px;height:40px;border-radius:10px;border:1px solid var(--border);background:#081222;color:var(--accent);font-size:17px;display:grid;place-items:center;cursor:pointer;flex-shrink:0}
-            .icon-btn.active{background:#00ff9d;color:#021018;border-color:#00ff9d}
-            input#inp{flex:1;background:#060c17;border:1px solid var(--border);color:#fff;padding:10px 12px;border-radius:10px;outline:none;font-size:14px}
-            button#sendBtn{background:var(--accent);color:#021018;border:none;border-radius:10px;padding:0 14px;height:40px;font-weight:700;cursor:pointer}
-            .plus-menu{display:none;position:absolute;bottom:60px;left:10px;background:var(--panel);border:1px solid var(--accent);border-radius:12px;padding:8px;flex-direction:column;gap:6px;z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.6)}
-            .plus-menu button{background:var(--card);color:var(--text);border:1px solid var(--border);padding:8px 12px;border-radius:8px;text-align:left;font-size:13px;cursor:pointer}
-            .modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:50;align-items:center;justify-content:center;padding:14px}
-                        .modal-box{width:100%;max-width:400px;background:var(--panel);border:1px solid var(--accent);border-radius:16px;padding:16px;max-height:88vh;overflow-y:auto}
-            .modal-box h3{color:var(--accent);margin-bottom:12px;font-size:16px}
-            .field{margin-bottom:10px}
-            .field label{display:block;font-size:12px;opacity:.8;margin-bottom:4px}
-            .field input,.field select{width:100%;padding:9px 10px;border-radius:8px;border:1px solid var(--border);background:#060c17;color:#fff;font-size:13px}
-            .row{display:flex;gap:8px;margin-top:12px}
-            .row button{flex:1;padding:10px;border-radius:10px;border:none;font-weight:700;cursor:pointer}
-            .save-btn{background:var(--accent);color:#021018}
-            .close-btn{background:#18263d;color:#fff}
-            #holoOverlay{display:none;position:fixed;inset:0;background:#000;z-index:60;flex-direction:column}
-            #holoVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.75}
-            #holoHudLayer{position:relative;z-index:2;flex:1;display:flex;flex-direction:column;justify-content:space-between;padding:14px}
-            .holo-top{display:flex;justify-content:space-between;align-items:center}
-            .holo-center{flex:1;display:grid;place-items:center}
-            .holo-ring{width:210px;height:210px;border-radius:50%;border:2px dashed var(--accent);box-shadow:0 0 35px var(--accent),inset 0 0 25px var(--accent);display:grid;place-items:center;transition:transform .2s}
-            .holo-ring-inner{width:140px;height:140px;border-radius:50%;border:3px solid var(--accent);display:grid;place-items:center;font-size:12px;letter-spacing:2px;color:#fff}
-            .holo-controls{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;background:rgba(5,9,17,.75);padding:10px;border-radius:14px;border:1px solid var(--accent)}
-            .holo-controls button{background:var(--card);color:var(--accent);border:1px solid var(--accent);padding:8px 12px;border-radius:10px;font-size:12px;font-weight:700}
-            #pyramidLayer{display:none;position:fixed;inset:0;background:#000;z-index:70;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;place-items:center}
-            .pyr-orb{width:90px;height:90px;border-radius:50%;border:3px solid var(--accent);box-shadow:0 0 25px var(--accent);animation:spin 3s linear infinite}
-            @keyframes spin{to{transform:rotate(360deg)}}
-            @keyframes spinR{to{transform:rotate(-360deg)}}
-            @keyframes pulse{0%,100%{transform:scale(.94)}50%{transform:scale(1.08)}}
-          </style>
-          </head>
-          <body>
-            <header>
-              <div class="brand">ARYA AI</div>
-              <div class="hbtns">
-                <button class="pill" id="liveBtn" onclick="toggleLive()">🔴 Live</button>
-                <button class="pill" onclick="openHolo()">👁️ Holo</button>
-                <button class="pill" id="wakeBtn" onclick="toggleWake()">Wake: OFF</button>
-                <button class="pill" onclick="openSettings()">⚙️</button>
-              </div>
-            </header>
-            <div class="hud-wrap">
-              <div class="hud"><div class="ring r1" id="r1"></div><div class="ring r2" id="r2"></div><div class="core" id="core"></div></div>
-              <div class="status" id="statusTxt">IDLE • ARYA AI READY</div>
+            :root{--bg:#050911;--p:#0b1322;--a:#00e5ff;--t:#e2f1ff;--c:#0e1d36;--b:#173054}
+            *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,sans-serif}
+            body{background:var(--bg);color:var(--t);height:100vh;display:flex;flex-direction:column;overflow:hidden}
+            header{padding:9px 10px;border-bottom:1px solid var(--b);display:flex;justify-content:space-between;align-items:center;background:var(--p)}
+            .pill{font-size:11px;padding:5px 9px;border-radius:99px;border:1px solid var(--b);background:#081120;color:var(--t)}
+            .pill.on{border-color:#00ff9d;color:#00ff9d}.pill.live{border-color:#ff3b5c;color:#ff3b5c}
+            .hud{width:110px;height:110px;margin:10px auto 4px;position:relative;display:grid;place-items:center}
+            .r1{position:absolute;width:106px;height:106px;border-radius:50%;border:3px solid transparent;border-top-color:var(--a);border-bottom-color:var(--a);animation:sp 5s linear infinite}
+            .core{width:40px;height:40px;border-radius:50%;background:radial-gradient(circle,#fff,var(--a),transparent);box-shadow:0 0 20px var(--a)}
+            #st{text-align:center;font-size:11px;letter-spacing:1.5px;color:var(--a);margin-bottom:6px}
+            .q{display:flex;gap:6px;overflow-x:auto;padding:6px 10px;border-bottom:1px solid var(--b)}
+            .q button{white-space:nowrap;font-size:11px;padding:5px 9px;border-radius:99px;border:1px solid var(--b);background:var(--c);color:var(--a)}
+            #chat{flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
+            .m{max-width:86%;padding:10px 12px;border-radius:12px;font-size:14px;white-space:pre-wrap}
+            .ai{align-self:flex-start;background:var(--c);border:1px solid var(--b)}.u{align-self:flex-end;background:#0a3b47;border:1px solid var(--a)}
+            .bar{display:flex;gap:6px;padding:8px;background:var(--p);border-top:1px solid var(--b)}
+            input{flex:1;background:#060c17;border:1px solid var(--b);color:#fff;padding:10px;border-radius:10px}
+            .ib{width:40px;height:40px;border-radius:10px;border:1px solid var(--b);background:#081222;color:var(--a);font-size:16px}
+            .sb{background:var(--a);color:#021018;border:none;border-radius:10px;padding:0 14px;font-weight:700}
+            .mod{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:50;align-items:center;justify-content:center;padding:16px}
+            .box{width:100%;max-width:380px;background:var(--p);border:1px solid var(--a);border-radius:14px;padding:14px}
+            .box input{width:100%;margin:5px 0 10px}
+            #holo{display:none;position:fixed;inset:0;background:#000;z-index:60;flex-direction:column}
+            #hv{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.75}
+            .hl{position:relative;z-index:2;flex:1;display:flex;flex-direction:column;justify-content:space-between;padding:14px}
+            .hr{width:200px;height:200px;margin:auto;border-radius:50%;border:2px dashed var(--a);box-shadow:0 0 30px var(--a);display:grid;place-items:center}
+            @keyframes sp{to{transform:rotate(360deg)}}
+          </style></head><body>
+          <header><strong style="color:var(--a)">ARYA AI</strong>
+            <div style="display:flex;gap:5px">
+              <button class="pill" id="lb" onclick="tLive()">🔴 Live</button>
+              <button class="pill" onclick="oHolo()">👁️ Holo</button>
+              <button class="pill" onclick="sm.style.display='flex'">⚙️</button>
             </div>
-            <div class="quick">
-              <button onclick="runCmd('torch on')">🔦 Torch ON</button>
-              <button onclick="runCmd('torch off')">🔦 OFF</button>
-              <button onclick="runCmd('battery')">🔋 Battery</button>
-              <button onclick="runCmd('volume up')">🔊 Vol+</button>
-              <button onclick="runCmd('volume down')">🔉 Vol-</button>
-              <button onclick="runCmd('wifi')">📶 Wi-Fi</button>
-              <button onclick="stopSpeak()">🔇 Stop</button>
-            </div>
-            <div id="chat"></div>
-            <div class="attach-bar" id="attachBar"><span id="attachName">Attached</span><button class="pill" onclick="clearAttach()">✕</button></div>
-            <div class="bar">
-              <div class="plus-menu" id="plusMenu">
-                <button onclick="pickPhoto()">📷 Upload / Take Photo</button>
-                <button onclick="pickFile()">📄 Upload File</button>
-              </div>
-              <input type="file" id="photoInput" accept="image/*" style="display:none"/>
-              <input type="file" id="fileInput" accept=".txt,.html,.js,.kt,.java,.py,.json,.xml,.md,.css" style="display:none"/>
-              <button class="icon-btn" onclick="togglePlus()">+</button>
-              <button class="icon-btn" id="micBtn" onclick="startMic(false)">🎤</button>
-              <input id="inp" placeholder="Ask ARYA AI..."/>
-              <button id="sendBtn" onclick="send()">Send</button>
-            </div>
-            <div id="holoOverlay">
-              <video id="holoVideo" autoplay playsinline muted></video>
-              <canvas id="motionCanvas" width="64" height="48" style="display:none"></canvas>
-              <canvas id="snapCanvas" style="display:none"></canvas>
-              <div id="holoHudLayer">
-                <div class="holo-top"><span class="pill on" id="gestureBadge">✋ Hand Tracking</span><button class="pill live" onclick="closeHolo()">✕ Close</button></div>
-                <div class="holo-center"><div class="holo-ring" id="holoRing"><div class="holo-ring-inner">ARYA HOLO</div></div></div>
-                <div class="holo-controls">
-                  <button onclick="scanVision()">🔍 Scan</button>
-                  <button onclick="flipCam()">🔄 Flip</button>
-                  <button onclick="document.getElementById('pyramidLayer').style.display='grid'">🔺 Pyramid</button>
-                </div>
+          </header>
+          <div class="hud"><div class="r1"></div><div class="core"></div></div>
+          <div id="st">ARYA AI v5.0 READY</div>
+          <div class="q">
+            <button onclick="rc('torch on')">🔦 Torch ON</button><button onclick="rc('torch off')">🔦 OFF</button>
+            <button onclick="rc('battery')">🔋 Battery</button><button onclick="rc('volume up')">🔊 Vol+</button>
+            <button onclick="rc('search latest tech news')">🌐 Exa Search</button>
+          </div>
+          <div id="chat"></div>
+          <div class="bar">
+            <button class="ib" onclick="mic()">🎤</button>
+            <input id="inp" placeholder="Ask ARYA AI..."/>
+            <button class="sb" onclick="send()">Send</button>
+          </div>
+          <div id="holo"><video id="hv" autoplay playsinline muted></video><canvas id="sc" style="display:none"></canvas>
+            <div class="hl">
+              <div style="display:flex;justify-content:space-between"><span class="pill on">ARYA HOLO CAM</span><button class="pill live" onclick="cHolo()">✕ Close</button></div>
+              <div class="hr" id="hr" ontouchmove="hr.style.transform='rotate('+(event.touches[0].clientX)+'deg)'">HOLO HUD</div>
+              <div style="display:flex;gap:8px;justify-content:center">
+                <button class="pill on" onclick="scan()">🔍 Scan Vision</button>
+                <button class="pill" onclick="flip()">🔄 Flip Cam</button>
               </div>
             </div>
-            <div id="pyramidLayer" onclick="this.style.display='none'"><div class="pyr-orb"></div><div class="pyr-orb"></div><div class="pyr-orb"></div><div class="pyr-orb"></div></div>
-            <div class="modal" id="settingsModal">
-              <div class="modal-box">
-                <h3>⚙️ ARYA AI Settings</h3>
-                <div class="field"><label>Gemini API Key</label><input id="sGemini" type="password" placeholder="AIza..."/></div>
-                <div class="field"><label>OpenRouter API Key</label><input id="sOpenRouter" type="password" placeholder="sk-or-v1-..."/></div>
-                <div class="field"><label>OpenRouter Model</label><input id="sOrModel" placeholder="google/gemini-2.0-flash-exp:free"/></div>
-                <div class="field"><label>ElevenLabs API Key</label><input id="sEleven" type="password" placeholder="sk_..."/></div>
-                <div class="field"><label>Voice ID</label><input id="sVoiceId" value="F1abxvIEijusskcPWE5x"/></div>
-                <div class="field"><label>Theme</label><select id="sTheme"><option value="cyan">Cyan</option><option value="amber">Amber</option><option value="red">Red</option></select></div>
-                <div class="row"><button class="save-btn" onclick="saveSettings()">Save</button><button class="close-btn" onclick="clearChat()">Clear</button><button class="close-btn" onclick="closeSettings()">Close</button></div>
-              </div>
-            </div>
+          </div>
+          <div class="mod" id="sm"><div class="box">
+            <h3 style="color:var(--a);margin-bottom:8px">⚙️ Settings</h3>
+            <label>Gemini API Key</label><input id="kg" type="password"/>
+            <label>OpenRouter API Key</label><input id="ko" type="password"/>
+            <label>Exa Live Search API Key</label><input id="ke" type="password"/>
+            <div style="display:flex;gap:8px"><button class="sb" style="flex:1;height:38px" onclick="save()">Save</button><button class="pill" onclick="sm.style.display='none'">Close</button></div>
+          </div></div>
           <script>
-            const chatEl=document.getElementById('chat'),inp=document.getElementById('inp'),statusTxt=document.getElementById('statusTxt');
-            const hasNative=typeof window.AndroidControl!=='undefined';
-            let attachedPhoto=null,attachedFileText=null,attachedLabel='',wakeEnabled=false,wakeRec=null,liveMode=false,activeRec=null,currentAudio=null;
-            let holoStream=null,facing='user',motionTimer=null,prevFrame=null,holoAngle=0;
-            const getCfg=()=>({gemini:localStorage.getItem('arya_gemini')||'',openrouter:localStorage.getItem('arya_or')||'',orModel:localStorage.getItem('arya_ormodel')||'google/gemini-2.0-flash-exp:free',eleven:localStorage.getItem('arya_eleven')||'',voiceId:localStorage.getItem('arya_voice')||'F1abxvIEijusskcPWE5x',theme:localStorage.getItem('arya_theme')||'cyan'});
-            const applyTheme=t=>document.documentElement.setAttribute('data-theme',t==='cyan'?'':t);
-            applyTheme(getCfg().theme);
-            const setHud=(m,s)=>{statusTxt.textContent=m;document.getElementById('r1').style.animationDuration=s||'6s';};
-            function addMsg(t,w,e=''){const d=document.createElement('div');d.className='msg '+w;d.textContent=t;if(w==='ai'){const m=document.createElement('div');m.className='meta';const sp=document.createElement('button');sp.textContent='🔊 Listen';sp.onclick=()=>speak(t,false);const cp=document.createElement('button');cp.textContent='📋 Copy';cp.onclick=()=>navigator.clipboard?.writeText(t);m.append(sp,cp);if(e){const b=document.createElement('span');b.textContent='• '+e;m.appendChild(b);}d.appendChild(m);}chatEl.appendChild(d);chatEl.scrollTop=chatEl.scrollHeight;}
-            const runCmd=c=>{inp.value=c;send();};
-            const togglePlus=()=>{const m=document.getElementById('plusMenu');m.style.display=m.style.display==='flex'?'none':'flex';};
-            const pickPhoto=()=>{togglePlus();document.getElementById('photoInput').click();};
-            const pickFile=()=>{togglePlus();document.getElementById('fileInput').click();};
-            document.getElementById('photoInput').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{attachedPhoto=r.result.split(',')[1];attachedLabel='📷 '+f.name;showAttach();};r.readAsDataURL(f);};
-            document.getElementById('fileInput').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{attachedFileText=r.result.slice(0,8000);attachedLabel='📄 '+f.name;showAttach();};r.readAsText(f);};
-            const showAttach=()=>{document.getElementById('attachName').textContent=attachedLabel;document.getElementById('attachBar').style.display='flex';};
-            const clearAttach=()=>{attachedPhoto=null;attachedFileText=null;attachedLabel='';document.getElementById('attachBar').style.display='none';};
-            function openSettings(){const c=getCfg();sGemini.value=c.gemini;sOpenRouter.value=c.openrouter;sOrModel.value=c.orModel;sEleven.value=c.eleven;sVoiceId.value=c.voiceId;sTheme.value=c.theme;settingsModal.style.display='flex';}
-            const closeSettings=()=>settingsModal.style.display='none';
-            function saveSettings(){localStorage.setItem('arya_gemini',sGemini.value.trim());localStorage.setItem('arya_or',sOpenRouter.value.trim());localStorage.setItem('arya_ormodel',sOrModel.value.trim()||'google/gemini-2.0-flash-exp:free');localStorage.setItem('arya_eleven',sEleven.value.trim());localStorage.setItem('arya_voice',sVoiceId.value.trim()||'F1abxvIEijusskcPWE5x');localStorage.setItem('arya_theme',sTheme.value);applyTheme(sTheme.value);closeSettings();addMsg('Settings saved, Sir.','ai','SYSTEM');}
-            function clearChat(){chatEl.innerHTML='';closeSettings();addMsg('Chat cleared, Sir.','ai','SYSTEM');}
-            function phoneControl(q){if(!hasNative)return null;const l=q.toLowerCase().trim();if(l.includes('torch on')||l.includes('flashlight on'))return AndroidControl.setTorch(true);if(l.includes('torch off')||l.includes('flashlight off'))return AndroidControl.setTorch(false);if(l.includes('battery'))return AndroidControl.getBattery();if(l.includes('volume up'))return AndroidControl.volume('up');if(l.includes('volume down'))return AndroidControl.volume('down');if(l.includes('mute'))return AndroidControl.volume('mute');if(l.includes('full volume'))return AndroidControl.volume('max');if(l==='wifi'||l.includes('wi-fi'))return AndroidControl.openSettings('wifi');if(l.includes('bluetooth'))return AndroidControl.openSettings('bluetooth');if(l.includes('open settings'))return AndroidControl.openSettings('main');if(l.includes('vibrate'))return AndroidControl.vibrate();if(l.startsWith('call '))return AndroidControl.dial(l.slice(5));if(l.startsWith('navigate '))return AndroidControl.navigate(l.slice(9));if(l.startsWith('open '))return AndroidControl.openApp(l.slice(5));return null;}
-            function localBrain(q){const l=q.toLowerCase().trim();if(/^(hi|hello|hey|namaste|arya)$/.test(l))return'Hello Sir! ARYA AI ready hai.';if(l.includes('time')||l.includes('samay'))return'Time: '+new Date().toLocaleTimeString()+', Sir.';if(l.includes('date')||l.includes('tarikh'))return'Date: '+new Date().toDateString()+', Sir.';if(/^[0-9+\-*/().\s]+$/.test(l)){try{return'Result: '+Function('return ('+l+')')();}catch(e){}}return null;}
-            async function callGemini(p,k){const parts=[{text:'You are ARYA AI. Address user as Sir.\n\n'+p}];if(attachedPhoto)parts.push({inline_data:{mime_type:'image/jpeg',data:attachedPhoto}});const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key='+encodeURIComponent(k),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts}]})});if(!r.ok)throw new Error('Gemini '+r.status);return(await r.json()).candidates[0].content.parts[0].text;}
-            async function callOpenRouter(p,k,m){const r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+k},body:JSON.stringify({model:m,messages:[{role:'system',content:'You are ARYA AI. Address user as Sir.'},{role:'user',content:p}]})});if(!r.ok)throw new Error('OpenRouter '+r.status);return(await r.json()).choices[0].message.content;}
-            async function send(auto=false){let q=inp.value.trim();if(!q&&!attachedPhoto&&!attachedFileText)return;addMsg(attachedLabel?(q?q+'\n['+attachedLabel+']':'['+attachedLabel+']'):q,'user');inp.value='';if(!attachedPhoto&&!attachedFileText){const ct=phoneControl(q);if(ct){addMsg(ct,'ai','PHONE');if(auto||liveMode)speak(ct,liveMode);return;}const lc=localBrain(q);if(lc){addMsg(lc,'ai','LOCAL');if(auto||liveMode)speak(lc,liveMode);return;}}let fp=q||'Analyze this image in simple Hindi/Hinglish.';if(attachedFileText)fp+='\n\nFile:\n'+attachedFileText;const c=getCfg();if(!c.gemini&&!c.openrouter){const m='Sir, Settings mein Gemini ya OpenRouter API key daalein.';addMsg(m,'ai','LOCAL');if(auto||liveMode)speak(m,liveMode);clearAttach();return;}setHud('THINKING...','1.2s');try{let rep='',eng='';if(c.gemini){try{rep=await callGemini(fp,c.gemini);eng='GEMINI';}catch(e){if(c.openrouter){rep=await callOpenRouter(fp,c.openrouter,c.orModel);eng='OPENROUTER';}else throw e;}}else{rep=await callOpenRouter(fp,c.openrouter,c.orModel);eng='OPENROUTER';}addMsg(rep,'ai',eng);if(auto||liveMode)speak(rep,liveMode);}catch(e){addMsg('Error: '+e.message,'ai','ERROR');if(liveMode)setTimeout(()=>startMic(true),1200);}finally{clearAttach();if(!liveMode)setHud('IDLE • ARYA AI READY','6s');}}
-            async function speak(t,cont=false){stopSpeak(false);const c=getCfg();setHud('SPEAKING...','1.8s');const done=()=>{if(cont&&liveMode)setTimeout(()=>startMic(true),400);else setHud('IDLE • ARYA AI READY','6s');};if(c.eleven){try{const r=await fetch('https://api.elevenlabs.io/v1/text-to-speech/'+encodeURIComponent(c.voiceId),{method:'POST',headers:{'xi-api-key':c.eleven,'Content-Type':'application/json'},body:JSON.stringify({text:t.slice(0,500),model_id:'eleven_multilingual_v2'})});if(r.ok){currentAudio=new Audio(URL.createObjectURL(await r.blob()));currentAudio.onended=done;currentAudio.play();return;}}catch(e){}}if('speechSynthesis' in window){const u=new SpeechSynthesisUtterance(t);u.lang='en-IN';u.onend=done;u.onerror=done;speechSynthesis.speak(u);}else done();}
-            function stopSpeak(off=true){if(off&&liveMode)toggleLive();if(currentAudio){currentAudio.pause();currentAudio=null;}if('speechSynthesis' in window)speechSynthesis.cancel();setHud('IDLE • ARYA AI READY','6s');}
-            function startMic(loop=false){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){addMsg('Voice WebView mein supported nahi hai.','ai','SYSTEM');return;}if(activeRec)try{activeRec.stop();}catch(e){}activeRec=new SR();activeRec.lang='en-IN';micBtn.classList.add('active');setHud(loop?'LIVE • LISTENING':'LISTENING...','2s');let got=false;activeRec.onresult=e=>{got=true;inp.value=e.results[0][0].transcript;send(true);};activeRec.onend=()=>{micBtn.classList.remove('active');if(loop&&liveMode&&!got)setTimeout(()=>{if(liveMode)startMic(true);},500);else if(!liveMode)setHud('IDLE • ARYA AI READY','6s');};activeRec.onerror=()=>{micBtn.classList.remove('active');if(loop&&liveMode)setTimeout(()=>{if(liveMode)startMic(true);},1000);};activeRec.start();}
-            function toggleLive(){liveMode=!liveMode;liveBtn.classList.toggle('live',liveMode);liveBtn.textContent=liveMode?'⏹ Stop':'🔴 Live';if(liveMode){addMsg('Live Chat ON, Sir.','ai','LIVE');startMic(true);}else{if(activeRec)try{activeRec.stop();}catch(e){}stopSpeak(false);}}
-            function toggleWake(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return;wakeEnabled=!wakeEnabled;wakeBtn.textContent=wakeEnabled?'Wake: ON':'Wake: OFF';wakeBtn.classList.toggle('on',wakeEnabled);if(wakeEnabled){wakeRec=new SR();wakeRec.continuous=true;wakeRec.lang='en-IN';wakeRec.onresult=e=>{const t=e.results[e.results.length-1][0].transcript.toLowerCase();if(t.includes('arya')||t.includes('aarya')||t.includes('aria')){addMsg('Yes Sir!','ai','WAKE');speak('Yes Sir!',false);}};wakeRec.onend=()=>{if(wakeEnabled)try{wakeRec.start();}catch(e){}};wakeRec.start();}else if(wakeRec){wakeRec.stop();wakeRec=null;}}
-            async function openHolo(){holoOverlay.style.display='flex';await startCam();startHandMotion();}
-            async function startCam(){if(holoStream)holoStream.getTracks().forEach(t=>t.stop());try{holoStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing},audio:false});holoVideo.srcObject=holoStream;}catch(e){addMsg('Camera permission allow karein.','ai','HOLO');closeHolo();}}
-            async function flipCam(){facing=facing==='user'?'environment':'user';await startCam();}
-            function closeHolo(){holoOverlay.style.display='none';if(motionTimer){clearInterval(motionTimer);motionTimer=null;}if(holoStream){holoStream.getTracks().forEach(t=>t.stop());holoStream=null;}}
-            function startHandMotion(){const ctx=motionCanvas.getContext('2d');prevFrame=null;motionTimer=setInterval(()=>{if(holoVideo.readyState<2)return;ctx.drawImage(holoVideo,0,0,64,48);const img=ctx.getImageData(0,0,64,48).data;if(prevFrame){let l=0,r=0;for(let y=0;y<48;y+=2)for(let x=0;x<64;x+=2){const idx=(y*64+x)*4;if(Math.abs(img[idx]-prevFrame[idx])>35){if(x<32)l++;else r++;}}if(l>25&&l>r*1.3){holoAngle-=35;holoRing.style.transform=`rotate(${holoAngle}deg) scale(1.08)`;gestureBadge.textContent='👈 Left';}else if(r>25&&r>l*1.3){holoAngle+=35;holoRing.style.transform=`rotate(${holoAngle}deg) scale(1.08)`;gestureBadge.textContent='👉 Right';}else holoRing.style.transform=`rotate(${holoAngle}deg) scale(1)`;}prevFrame=new Uint8ClampedArray(img);},160);}
-            function scanVision(){snapCanvas.width=holoVideo.videoWidth||480;snapCanvas.height=holoVideo.videoHeight||640;snapCanvas.getContext('2d').drawImage(holoVideo,0,0,snapCanvas.width,snapCanvas.height);attachedPhoto=snapCanvas.toDataURL('image/jpeg',0.75).split(',')[1];attachedLabel='👁️ Holo Scan';closeHolo();inp.value='Analyze what is in front of my camera right now.';send(true);}
+            const A=window.AndroidControl, chat=document.getElementById('chat'), inp=document.getElementById('inp');
+            let live=false, stream=null, face='user', photo=null;
+            kg.value=localStorage.getItem('kg')||''; ko.value=localStorage.getItem('ko')||''; ke.value=localStorage.getItem('ke')||'';
+            function save(){localStorage.setItem('kg',kg.value.trim());localStorage.setItem('ko',ko.value.trim());localStorage.setItem('ke',ke.value.trim());sm.style.display='none';add('Settings saved, Sir.','ai');}
+            function add(t,w){const d=document.createElement('div');d.className='m '+w;d.textContent=t;chat.appendChild(d);chat.scrollTop=chat.scrollHeight;}
+            function rc(c){inp.value=c;send();}
+            function mic(){st.textContent='LISTENING...';if(A)A.startVoice();else add('Native mic only in APK','ai');}
+            window.onNativeVoice=t=>{st.textContent='ARYA AI READY';if(t){inp.value=t;send(true);}else if(live)setTimeout(mic,800);};
+            function tLive(){live=!live;lb.classList.toggle('live',live);lb.textContent=live?'⏹ Stop':'🔴 Live';if(live)mic();else if(A)A.stopNativeTts();}
+            async function send(spk=false){
+                            const q=inp.value.trim(); if(!q&&!photo)return; add(q||'[Holo Scan]','u'); inp.value='';
+              const l=q.toLowerCase();
+              if(A&&!photo){
+                if(l.includes('torch on'))return rep(A.setTorch(true),spk);
+                if(l.includes('torch off'))return rep(A.setTorch(false),spk);
+                if(l.includes('battery'))return rep(A.getBattery(),spk);
+                if(l.includes('volume up'))return rep(A.volume('up'),spk);
+                if(l.includes('volume down'))return rep(A.volume('down'),spk);
+                if(l.startsWith('open '))return rep(A.openApp(l.slice(5)),spk);
+                if(l.startsWith('search ')||l.includes('news')){
+                  const ex=A.exaSearch(q,localStorage.getItem('ke')||'');
+                  if(ex!=='NO_KEY')return rep('🌐 Exa Live:\n'+ex,spk);
+                  return rep('Sir, Exa Live Search ke liye ⚙️ Settings mein Exa API Key daalein.',spk);
+                }
+              }
+              const g=localStorage.getItem('kg'), o=localStorage.getItem('ko');
+              if(!g&&!o){photo=null;return rep('Sir, phone control ready hai. Online AI/Vision ke liye Settings mein Gemini ya OpenRouter key daalein.',spk);}
+              st.textContent='THINKING...';
+              try{
+                let ans='';
+                if(g){
+                  const parts=[{text:'You are ARYA AI. Address user as Sir.\n\n'+(q||'Analyze this image.')}];
+                  if(photo)parts.push({inline_data:{mime_type:'image/jpeg',data:photo}});
+                  const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key='+g,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts}]})});
+                  ans=(await r.json()).candidates[0].content.parts[0].text;
+                }else{
+                  const r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+o},body:JSON.stringify({model:'google/gemini-2.0-flash-exp:free',messages:[{role:'user',content:q}]})});
+                  ans=(await r.json()).choices[0].message.content;
+                }
+                photo=null; rep(ans,spk);
+              }catch(e){photo=null;rep('API Error: '+e.message,false);}
+              st.textContent='ARYA AI READY';
+            }
+            function rep(t,spk){add(t,'ai');if((spk||live)&&A){A.speakNative(t);if(live)setTimeout(mic,3500);}}
+            async function oHolo(){holo.style.display='flex';try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:face}});hv.srcObject=stream;}catch(e){add('Camera allow karein, Sir.','ai');cHolo();}}
+            function cHolo(){holo.style.display='none';if(stream)stream.getTracks().forEach(t=>t.stop());}
+            function flip(){face=face==='user'?'environment':'user';cHolo();oHolo();}
+            function scan(){sc.width=hv.videoWidth||480;sc.height=hv.videoHeight||640;sc.getContext('2d').drawImage(hv,0,0,sc.width,sc.height);photo=sc.toDataURL('image/jpeg',0.7).split(',')[1];cHolo();inp.value='Analyze what is in front of my camera.';send(true);}
             inp.onkeydown=e=>{if(e.key==='Enter')send();};
-            addMsg('Good day, Sir. ARYA AI v4.0 ready hai!','ai','SYSTEM');
-          </script>
-          </body>
-          </html>
+                        add('Good day, Sir. ARYA AI v5.0 ready hai! 🎤 Mic, 🌐 Exa Live, aur 👁️ Holo sab active hain.','ai');
+          </script></body></html>
           EOF
 
       - name: 2. Build ARYA AI APK
@@ -520,21 +391,9 @@ workflows:
           android.useAndroidX=true
           android.enableJetifier=false
           EOF
-
-                    if [ -n "${ANDROID_SDK_ROOT:-}" ]; then
-            echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
-          fi
-
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-          else
-            gradle wrapper --gradle-version "$GRADLE_VERSION"
-            chmod +x ./gradlew
-          fi
-
-          if ! ./gradlew assembleDebug --no-daemon --stacktrace; then
-            ./gradlew clean assembleDebug --refresh-dependencies --no-build-cache --no-daemon --stacktrace
-          fi
+          [ -n "${ANDROID_SDK_ROOT:-}" ] && echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          [ -f "./gradlew" ] && chmod +x ./gradlew || { gradle wrapper --gradle-version "$GRADLE_VERSION"; chmod +x ./gradlew; }
+          ./gradlew assembleDebug --no-daemon --stacktrace || ./gradlew clean assembleDebug --refresh-dependencies --no-build-cache --no-daemon --stacktrace
           ls -lh app/build/outputs/apk/debug/*.apk
 
     artifacts:
