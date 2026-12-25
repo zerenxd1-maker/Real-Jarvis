@@ -25,7 +25,7 @@ workflows:
           source: true
 
     scripts:
-      - name: 1. Setup ARYA AI v4.0 (Live Chat + AR Holo + Phone Control)
+      - name: 1. Setup ARYA AI v4.0
         script: |
           mkdir -p app/src/main/java/com/arya/ai
           mkdir -p app/src/main/res/values
@@ -379,4 +379,163 @@ workflows:
             .plus-menu{display:none;position:absolute;bottom:60px;left:10px;background:var(--panel);border:1px solid var(--accent);border-radius:12px;padding:8px;flex-direction:column;gap:6px;z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.6)}
             .plus-menu button{background:var(--card);color:var(--text);border:1px solid var(--border);padding:8px 12px;border-radius:8px;text-align:left;font-size:13px;cursor:pointer}
             .modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:50;align-items:center;justify-content:center;padding:14px}
-            .mo
+                        .modal-box{width:100%;max-width:400px;background:var(--panel);border:1px solid var(--accent);border-radius:16px;padding:16px;max-height:88vh;overflow-y:auto}
+            .modal-box h3{color:var(--accent);margin-bottom:12px;font-size:16px}
+            .field{margin-bottom:10px}
+            .field label{display:block;font-size:12px;opacity:.8;margin-bottom:4px}
+            .field input,.field select{width:100%;padding:9px 10px;border-radius:8px;border:1px solid var(--border);background:#060c17;color:#fff;font-size:13px}
+            .row{display:flex;gap:8px;margin-top:12px}
+            .row button{flex:1;padding:10px;border-radius:10px;border:none;font-weight:700;cursor:pointer}
+            .save-btn{background:var(--accent);color:#021018}
+            .close-btn{background:#18263d;color:#fff}
+            #holoOverlay{display:none;position:fixed;inset:0;background:#000;z-index:60;flex-direction:column}
+            #holoVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.75}
+            #holoHudLayer{position:relative;z-index:2;flex:1;display:flex;flex-direction:column;justify-content:space-between;padding:14px}
+            .holo-top{display:flex;justify-content:space-between;align-items:center}
+            .holo-center{flex:1;display:grid;place-items:center}
+            .holo-ring{width:210px;height:210px;border-radius:50%;border:2px dashed var(--accent);box-shadow:0 0 35px var(--accent),inset 0 0 25px var(--accent);display:grid;place-items:center;transition:transform .2s}
+            .holo-ring-inner{width:140px;height:140px;border-radius:50%;border:3px solid var(--accent);display:grid;place-items:center;font-size:12px;letter-spacing:2px;color:#fff}
+            .holo-controls{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;background:rgba(5,9,17,.75);padding:10px;border-radius:14px;border:1px solid var(--accent)}
+            .holo-controls button{background:var(--card);color:var(--accent);border:1px solid var(--accent);padding:8px 12px;border-radius:10px;font-size:12px;font-weight:700}
+            #pyramidLayer{display:none;position:fixed;inset:0;background:#000;z-index:70;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;place-items:center}
+            .pyr-orb{width:90px;height:90px;border-radius:50%;border:3px solid var(--accent);box-shadow:0 0 25px var(--accent);animation:spin 3s linear infinite}
+            @keyframes spin{to{transform:rotate(360deg)}}
+            @keyframes spinR{to{transform:rotate(-360deg)}}
+            @keyframes pulse{0%,100%{transform:scale(.94)}50%{transform:scale(1.08)}}
+          </style>
+          </head>
+          <body>
+            <header>
+              <div class="brand">ARYA AI</div>
+              <div class="hbtns">
+                <button class="pill" id="liveBtn" onclick="toggleLive()">🔴 Live</button>
+                <button class="pill" onclick="openHolo()">👁️ Holo</button>
+                <button class="pill" id="wakeBtn" onclick="toggleWake()">Wake: OFF</button>
+                <button class="pill" onclick="openSettings()">⚙️</button>
+              </div>
+            </header>
+            <div class="hud-wrap">
+              <div class="hud"><div class="ring r1" id="r1"></div><div class="ring r2" id="r2"></div><div class="core" id="core"></div></div>
+              <div class="status" id="statusTxt">IDLE • ARYA AI READY</div>
+            </div>
+            <div class="quick">
+              <button onclick="runCmd('torch on')">🔦 Torch ON</button>
+              <button onclick="runCmd('torch off')">🔦 OFF</button>
+              <button onclick="runCmd('battery')">🔋 Battery</button>
+              <button onclick="runCmd('volume up')">🔊 Vol+</button>
+              <button onclick="runCmd('volume down')">🔉 Vol-</button>
+              <button onclick="runCmd('wifi')">📶 Wi-Fi</button>
+              <button onclick="stopSpeak()">🔇 Stop</button>
+            </div>
+            <div id="chat"></div>
+            <div class="attach-bar" id="attachBar"><span id="attachName">Attached</span><button class="pill" onclick="clearAttach()">✕</button></div>
+            <div class="bar">
+              <div class="plus-menu" id="plusMenu">
+                <button onclick="pickPhoto()">📷 Upload / Take Photo</button>
+                <button onclick="pickFile()">📄 Upload File</button>
+              </div>
+              <input type="file" id="photoInput" accept="image/*" style="display:none"/>
+              <input type="file" id="fileInput" accept=".txt,.html,.js,.kt,.java,.py,.json,.xml,.md,.css" style="display:none"/>
+              <button class="icon-btn" onclick="togglePlus()">+</button>
+              <button class="icon-btn" id="micBtn" onclick="startMic(false)">🎤</button>
+              <input id="inp" placeholder="Ask ARYA AI..."/>
+              <button id="sendBtn" onclick="send()">Send</button>
+            </div>
+            <div id="holoOverlay">
+              <video id="holoVideo" autoplay playsinline muted></video>
+              <canvas id="motionCanvas" width="64" height="48" style="display:none"></canvas>
+              <canvas id="snapCanvas" style="display:none"></canvas>
+              <div id="holoHudLayer">
+                <div class="holo-top"><span class="pill on" id="gestureBadge">✋ Hand Tracking</span><button class="pill live" onclick="closeHolo()">✕ Close</button></div>
+                <div class="holo-center"><div class="holo-ring" id="holoRing"><div class="holo-ring-inner">ARYA HOLO</div></div></div>
+                <div class="holo-controls">
+                  <button onclick="scanVision()">🔍 Scan</button>
+                  <button onclick="flipCam()">🔄 Flip</button>
+                  <button onclick="document.getElementById('pyramidLayer').style.display='grid'">🔺 Pyramid</button>
+                </div>
+              </div>
+            </div>
+            <div id="pyramidLayer" onclick="this.style.display='none'"><div class="pyr-orb"></div><div class="pyr-orb"></div><div class="pyr-orb"></div><div class="pyr-orb"></div></div>
+            <div class="modal" id="settingsModal">
+              <div class="modal-box">
+                <h3>⚙️ ARYA AI Settings</h3>
+                <div class="field"><label>Gemini API Key</label><input id="sGemini" type="password" placeholder="AIza..."/></div>
+                <div class="field"><label>OpenRouter API Key</label><input id="sOpenRouter" type="password" placeholder="sk-or-v1-..."/></div>
+                <div class="field"><label>OpenRouter Model</label><input id="sOrModel" placeholder="google/gemini-2.0-flash-exp:free"/></div>
+                <div class="field"><label>ElevenLabs API Key</label><input id="sEleven" type="password" placeholder="sk_..."/></div>
+                <div class="field"><label>Voice ID</label><input id="sVoiceId" value="F1abxvIEijusskcPWE5x"/></div>
+                <div class="field"><label>Theme</label><select id="sTheme"><option value="cyan">Cyan</option><option value="amber">Amber</option><option value="red">Red</option></select></div>
+                <div class="row"><button class="save-btn" onclick="saveSettings()">Save</button><button class="close-btn" onclick="clearChat()">Clear</button><button class="close-btn" onclick="closeSettings()">Close</button></div>
+              </div>
+            </div>
+          <script>
+            const chatEl=document.getElementById('chat'),inp=document.getElementById('inp'),statusTxt=document.getElementById('statusTxt');
+            const hasNative=typeof window.AndroidControl!=='undefined';
+            let attachedPhoto=null,attachedFileText=null,attachedLabel='',wakeEnabled=false,wakeRec=null,liveMode=false,activeRec=null,currentAudio=null;
+            let holoStream=null,facing='user',motionTimer=null,prevFrame=null,holoAngle=0;
+            const getCfg=()=>({gemini:localStorage.getItem('arya_gemini')||'',openrouter:localStorage.getItem('arya_or')||'',orModel:localStorage.getItem('arya_ormodel')||'google/gemini-2.0-flash-exp:free',eleven:localStorage.getItem('arya_eleven')||'',voiceId:localStorage.getItem('arya_voice')||'F1abxvIEijusskcPWE5x',theme:localStorage.getItem('arya_theme')||'cyan'});
+            const applyTheme=t=>document.documentElement.setAttribute('data-theme',t==='cyan'?'':t);
+            applyTheme(getCfg().theme);
+            const setHud=(m,s)=>{statusTxt.textContent=m;document.getElementById('r1').style.animationDuration=s||'6s';};
+            function addMsg(t,w,e=''){const d=document.createElement('div');d.className='msg '+w;d.textContent=t;if(w==='ai'){const m=document.createElement('div');m.className='meta';const sp=document.createElement('button');sp.textContent='🔊 Listen';sp.onclick=()=>speak(t,false);const cp=document.createElement('button');cp.textContent='📋 Copy';cp.onclick=()=>navigator.clipboard?.writeText(t);m.append(sp,cp);if(e){const b=document.createElement('span');b.textContent='• '+e;m.appendChild(b);}d.appendChild(m);}chatEl.appendChild(d);chatEl.scrollTop=chatEl.scrollHeight;}
+            const runCmd=c=>{inp.value=c;send();};
+            const togglePlus=()=>{const m=document.getElementById('plusMenu');m.style.display=m.style.display==='flex'?'none':'flex';};
+            const pickPhoto=()=>{togglePlus();document.getElementById('photoInput').click();};
+            const pickFile=()=>{togglePlus();document.getElementById('fileInput').click();};
+            document.getElementById('photoInput').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{attachedPhoto=r.result.split(',')[1];attachedLabel='📷 '+f.name;showAttach();};r.readAsDataURL(f);};
+            document.getElementById('fileInput').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{attachedFileText=r.result.slice(0,8000);attachedLabel='📄 '+f.name;showAttach();};r.readAsText(f);};
+            const showAttach=()=>{document.getElementById('attachName').textContent=attachedLabel;document.getElementById('attachBar').style.display='flex';};
+            const clearAttach=()=>{attachedPhoto=null;attachedFileText=null;attachedLabel='';document.getElementById('attachBar').style.display='none';};
+            function openSettings(){const c=getCfg();sGemini.value=c.gemini;sOpenRouter.value=c.openrouter;sOrModel.value=c.orModel;sEleven.value=c.eleven;sVoiceId.value=c.voiceId;sTheme.value=c.theme;settingsModal.style.display='flex';}
+            const closeSettings=()=>settingsModal.style.display='none';
+            function saveSettings(){localStorage.setItem('arya_gemini',sGemini.value.trim());localStorage.setItem('arya_or',sOpenRouter.value.trim());localStorage.setItem('arya_ormodel',sOrModel.value.trim()||'google/gemini-2.0-flash-exp:free');localStorage.setItem('arya_eleven',sEleven.value.trim());localStorage.setItem('arya_voice',sVoiceId.value.trim()||'F1abxvIEijusskcPWE5x');localStorage.setItem('arya_theme',sTheme.value);applyTheme(sTheme.value);closeSettings();addMsg('Settings saved, Sir.','ai','SYSTEM');}
+            function clearChat(){chatEl.innerHTML='';closeSettings();addMsg('Chat cleared, Sir.','ai','SYSTEM');}
+            function phoneControl(q){if(!hasNative)return null;const l=q.toLowerCase().trim();if(l.includes('torch on')||l.includes('flashlight on'))return AndroidControl.setTorch(true);if(l.includes('torch off')||l.includes('flashlight off'))return AndroidControl.setTorch(false);if(l.includes('battery'))return AndroidControl.getBattery();if(l.includes('volume up'))return AndroidControl.volume('up');if(l.includes('volume down'))return AndroidControl.volume('down');if(l.includes('mute'))return AndroidControl.volume('mute');if(l.includes('full volume'))return AndroidControl.volume('max');if(l==='wifi'||l.includes('wi-fi'))return AndroidControl.openSettings('wifi');if(l.includes('bluetooth'))return AndroidControl.openSettings('bluetooth');if(l.includes('open settings'))return AndroidControl.openSettings('main');if(l.includes('vibrate'))return AndroidControl.vibrate();if(l.startsWith('call '))return AndroidControl.dial(l.slice(5));if(l.startsWith('navigate '))return AndroidControl.navigate(l.slice(9));if(l.startsWith('open '))return AndroidControl.openApp(l.slice(5));return null;}
+            function localBrain(q){const l=q.toLowerCase().trim();if(/^(hi|hello|hey|namaste|arya)$/.test(l))return'Hello Sir! ARYA AI ready hai.';if(l.includes('time')||l.includes('samay'))return'Time: '+new Date().toLocaleTimeString()+', Sir.';if(l.includes('date')||l.includes('tarikh'))return'Date: '+new Date().toDateString()+', Sir.';if(/^[0-9+\-*/().\s]+$/.test(l)){try{return'Result: '+Function('return ('+l+')')();}catch(e){}}return null;}
+            async function callGemini(p,k){const parts=[{text:'You are ARYA AI. Address user as Sir.\n\n'+p}];if(attachedPhoto)parts.push({inline_data:{mime_type:'image/jpeg',data:attachedPhoto}});const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key='+encodeURIComponent(k),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts}]})});if(!r.ok)throw new Error('Gemini '+r.status);return(await r.json()).candidates[0].content.parts[0].text;}
+            async function callOpenRouter(p,k,m){const r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+k},body:JSON.stringify({model:m,messages:[{role:'system',content:'You are ARYA AI. Address user as Sir.'},{role:'user',content:p}]})});if(!r.ok)throw new Error('OpenRouter '+r.status);return(await r.json()).choices[0].message.content;}
+            async function send(auto=false){let q=inp.value.trim();if(!q&&!attachedPhoto&&!attachedFileText)return;addMsg(attachedLabel?(q?q+'\n['+attachedLabel+']':'['+attachedLabel+']'):q,'user');inp.value='';if(!attachedPhoto&&!attachedFileText){const ct=phoneControl(q);if(ct){addMsg(ct,'ai','PHONE');if(auto||liveMode)speak(ct,liveMode);return;}const lc=localBrain(q);if(lc){addMsg(lc,'ai','LOCAL');if(auto||liveMode)speak(lc,liveMode);return;}}let fp=q||'Analyze this image in simple Hindi/Hinglish.';if(attachedFileText)fp+='\n\nFile:\n'+attachedFileText;const c=getCfg();if(!c.gemini&&!c.openrouter){const m='Sir, Settings mein Gemini ya OpenRouter API key daalein.';addMsg(m,'ai','LOCAL');if(auto||liveMode)speak(m,liveMode);clearAttach();return;}setHud('THINKING...','1.2s');try{let rep='',eng='';if(c.gemini){try{rep=await callGemini(fp,c.gemini);eng='GEMINI';}catch(e){if(c.openrouter){rep=await callOpenRouter(fp,c.openrouter,c.orModel);eng='OPENROUTER';}else throw e;}}else{rep=await callOpenRouter(fp,c.openrouter,c.orModel);eng='OPENROUTER';}addMsg(rep,'ai',eng);if(auto||liveMode)speak(rep,liveMode);}catch(e){addMsg('Error: '+e.message,'ai','ERROR');if(liveMode)setTimeout(()=>startMic(true),1200);}finally{clearAttach();if(!liveMode)setHud('IDLE • ARYA AI READY','6s');}}
+            async function speak(t,cont=false){stopSpeak(false);const c=getCfg();setHud('SPEAKING...','1.8s');const done=()=>{if(cont&&liveMode)setTimeout(()=>startMic(true),400);else setHud('IDLE • ARYA AI READY','6s');};if(c.eleven){try{const r=await fetch('https://api.elevenlabs.io/v1/text-to-speech/'+encodeURIComponent(c.voiceId),{method:'POST',headers:{'xi-api-key':c.eleven,'Content-Type':'application/json'},body:JSON.stringify({text:t.slice(0,500),model_id:'eleven_multilingual_v2'})});if(r.ok){currentAudio=new Audio(URL.createObjectURL(await r.blob()));currentAudio.onended=done;currentAudio.play();return;}}catch(e){}}if('speechSynthesis' in window){const u=new SpeechSynthesisUtterance(t);u.lang='en-IN';u.onend=done;u.onerror=done;speechSynthesis.speak(u);}else done();}
+            function stopSpeak(off=true){if(off&&liveMode)toggleLive();if(currentAudio){currentAudio.pause();currentAudio=null;}if('speechSynthesis' in window)speechSynthesis.cancel();setHud('IDLE • ARYA AI READY','6s');}
+            function startMic(loop=false){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){addMsg('Voice WebView mein supported nahi hai.','ai','SYSTEM');return;}if(activeRec)try{activeRec.stop();}catch(e){}activeRec=new SR();activeRec.lang='en-IN';micBtn.classList.add('active');setHud(loop?'LIVE • LISTENING':'LISTENING...','2s');let got=false;activeRec.onresult=e=>{got=true;inp.value=e.results[0][0].transcript;send(true);};activeRec.onend=()=>{micBtn.classList.remove('active');if(loop&&liveMode&&!got)setTimeout(()=>{if(liveMode)startMic(true);},500);else if(!liveMode)setHud('IDLE • ARYA AI READY','6s');};activeRec.onerror=()=>{micBtn.classList.remove('active');if(loop&&liveMode)setTimeout(()=>{if(liveMode)startMic(true);},1000);};activeRec.start();}
+            function toggleLive(){liveMode=!liveMode;liveBtn.classList.toggle('live',liveMode);liveBtn.textContent=liveMode?'⏹ Stop':'🔴 Live';if(liveMode){addMsg('Live Chat ON, Sir.','ai','LIVE');startMic(true);}else{if(activeRec)try{activeRec.stop();}catch(e){}stopSpeak(false);}}
+            function toggleWake(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return;wakeEnabled=!wakeEnabled;wakeBtn.textContent=wakeEnabled?'Wake: ON':'Wake: OFF';wakeBtn.classList.toggle('on',wakeEnabled);if(wakeEnabled){wakeRec=new SR();wakeRec.continuous=true;wakeRec.lang='en-IN';wakeRec.onresult=e=>{const t=e.results[e.results.length-1][0].transcript.toLowerCase();if(t.includes('arya')||t.includes('aarya')||t.includes('aria')){addMsg('Yes Sir!','ai','WAKE');speak('Yes Sir!',false);}};wakeRec.onend=()=>{if(wakeEnabled)try{wakeRec.start();}catch(e){}};wakeRec.start();}else if(wakeRec){wakeRec.stop();wakeRec=null;}}
+            async function openHolo(){holoOverlay.style.display='flex';await startCam();startHandMotion();}
+            async function startCam(){if(holoStream)holoStream.getTracks().forEach(t=>t.stop());try{holoStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing},audio:false});holoVideo.srcObject=holoStream;}catch(e){addMsg('Camera permission allow karein.','ai','HOLO');closeHolo();}}
+            async function flipCam(){facing=facing==='user'?'environment':'user';await startCam();}
+            function closeHolo(){holoOverlay.style.display='none';if(motionTimer){clearInterval(motionTimer);motionTimer=null;}if(holoStream){holoStream.getTracks().forEach(t=>t.stop());holoStream=null;}}
+            function startHandMotion(){const ctx=motionCanvas.getContext('2d');prevFrame=null;motionTimer=setInterval(()=>{if(holoVideo.readyState<2)return;ctx.drawImage(holoVideo,0,0,64,48);const img=ctx.getImageData(0,0,64,48).data;if(prevFrame){let l=0,r=0;for(let y=0;y<48;y+=2)for(let x=0;x<64;x+=2){const idx=(y*64+x)*4;if(Math.abs(img[idx]-prevFrame[idx])>35){if(x<32)l++;else r++;}}if(l>25&&l>r*1.3){holoAngle-=35;holoRing.style.transform=`rotate(${holoAngle}deg) scale(1.08)`;gestureBadge.textContent='👈 Left';}else if(r>25&&r>l*1.3){holoAngle+=35;holoRing.style.transform=`rotate(${holoAngle}deg) scale(1.08)`;gestureBadge.textContent='👉 Right';}else holoRing.style.transform=`rotate(${holoAngle}deg) scale(1)`;}prevFrame=new Uint8ClampedArray(img);},160);}
+            function scanVision(){snapCanvas.width=holoVideo.videoWidth||480;snapCanvas.height=holoVideo.videoHeight||640;snapCanvas.getContext('2d').drawImage(holoVideo,0,0,snapCanvas.width,snapCanvas.height);attachedPhoto=snapCanvas.toDataURL('image/jpeg',0.75).split(',')[1];attachedLabel='👁️ Holo Scan';closeHolo();inp.value='Analyze what is in front of my camera right now.';send(true);}
+            inp.onkeydown=e=>{if(e.key==='Enter')send();};
+            addMsg('Good day, Sir. ARYA AI v4.0 ready hai!','ai','SYSTEM');
+          </script>
+          </body>
+          </html>
+          EOF
+
+      - name: 2. Build ARYA AI APK
+        script: |
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.enableJetifier=false
+          EOF
+
+                    if [ -n "${ANDROID_SDK_ROOT:-}" ]; then
+            echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          fi
+
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+          else
+            gradle wrapper --gradle-version "$GRADLE_VERSION"
+            chmod +x ./gradlew
+          fi
+
+          if ! ./gradlew assembleDebug --no-daemon --stacktrace; then
+            ./gradlew clean assembleDebug --refresh-dependencies --no-build-cache --no-daemon --stacktrace
+          fi
+          ls -lh app/build/outputs/apk/debug/*.apk
+
+    artifacts:
+      - app/build/outputs/apk/debug/*.apk
